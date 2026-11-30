@@ -1,0 +1,22 @@
+# Artefactos de simulacion
+build/
+results/
+waves/
+xsim.dir/
+obj_dir/
+.Xil/
+vivado/logs/
+
+# Logs y bases de datos
+*.log
+*.wdb
+*.pb
+*.jou
+*.vcd
+*.fst
+*.vvp
+
+# Editores / sistema
+*~
+*.bak
+.DS_Store
