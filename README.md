@@ -19,7 +19,7 @@ DUT: `taxi_eth_phy_10g` (RTL de Taxi como **submódulo**, pinneado a
 
 ```text
 taxi-eth-10g-verification/
-├── src/                        # submódulo Taxi (RTL, pin cc70b27)
+├── submodule/                  # submódulo Taxi (RTL en submodule/src/eth/rtl, pin cc70b27)
 ├── tb/
 │   ├── common/                 # paquetes y utilidades compartidas
 │   │                           #   eth_phy_10g_tb_pkg, lfsr_prbs_pkg,
@@ -102,15 +102,15 @@ Regla de orden:
 
 ```bash
 git submodule update --init --recursive
-git -C src checkout cc70b270b910d369ab1ad7b3855e76399fd461f1
+git -C submodule checkout cc70b270b910d369ab1ad7b3855e76399fd461f1
 ```
 
 Actualizar a otro commit:
 
 ```bash
-git -C src fetch
-git -C src checkout <commit>
-git add src
+git -C submodule fetch
+git -C submodule checkout <commit>
+git add submodule
 git commit -m "Bump Taxi a <commit>"
 ```
 
@@ -141,6 +141,6 @@ runner de tests) y los artefactos en `build/` y `results/` (ignorados por git).
 
 ## 7. Licencia
 
-El RTL de Taxi (submódulo `src/`) está bajo **CERN-OHL-S-2.0** (ver
-`src/LICENSE`). El testbench y la documentación de este repositorio se
+El RTL de Taxi (submódulo `submodule/`) está bajo **CERN-OHL-S-2.0** (ver
+`submodule/LICENSE`). El testbench y la documentación de este repositorio se
 distribuyen con la licencia que defina el autor del repositorio.
