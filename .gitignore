@@ -20,6 +20,7 @@ vivado/logs/
 *~
 *.bak
 .DS_Store
+.directory
 
 # Reportes de sesión (handoff, no versionar)
 S1_Handoff_Agente/

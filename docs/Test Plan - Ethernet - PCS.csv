@@ -1,0 +1,399 @@
+––,Test Name,File Name,Test Procedure (Drive & Check),Test Procedure (Drive & Check),Status,Note
+0,tx_sanity,TC0_pcs_tx_sanity,"1) Setup:
+   - Reiniciar el DUT y enviar Idles hasta estabilizar la salida.
+
+2) Stimulus:
+   - Enviar un frame válido con Start en lane 0 y Terminate en lane 0. Después seguir con idles
+
+3) Check:
+   - Verificar bloques Idle, Start, datos y Terminate correctamente codificados y scrambleados.
+   - Confirmar tipos 0x1E, 0x78 y 0x87 después de descramblear.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles (0x07, TXC=0xFF) hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lane 0 = /S/ (0xFB, TXC[0]=1).
+   - Datos: Transmitir el payload PRBS.
+   - Final: /T/ (0xFD) en la lane 0 con los Idles.
+3) Verificar la salida del DUT
+   - El Checker 1 valida SerDes TX: headers 2'b01 (datos) y 2'b10 (control), tipos 0x1E (Idle), 0x78 (Start) y 0x87 (Terminate). Scrambling con 1+x^39+x^58.
+4) Verificar el payload de salida
+   - El Checker 1, tras el Descrambler, espera el lock y verifica que no caiga la PRBS recibida.
+5) Aplicar el reset y repetir N_ITERACIONES.",VERIFIED,
+1,tx_async_reset,TC1_pcs_tx_async_reset,"1) Setup:
+   - Inicializar el DUT y comenzar a transmitir un frame.
+
+2) Stimulus:
+   - Aplicar reset durante el payload.
+   - Liberar reset, enviar Idles y transmitir un frame nuevo.
+
+3) Check:
+   - Verificar recuperación y codificación correcta del frame nuevo.
+   - Probar reset asíncrono de la misma manera, si existe.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lane 0 = /S/ (0xFB).
+   - Datos: Transmitir el payload PRBS. Setear tx_rst=1 a la mitad del payload.
+   - Final: Liberar el reset, recuperar la sincronización con los Idles y enviar una secuencia nueva con /S/, el payload PRBS y el símbolo /T/ final.
+3) Verificar la salida del DUT
+   - Durante el reset la salida del SerDes son bloques Idle 0x1E. En la secuencia nueva, se vuelve a un comportamiento normal.
+4) Verificar el payload de salida
+   - El Checker 1 detecta la caída de la PRBS en la secuencia interrumpida y verifica que la secuencia nueva obtenga el lock y no caiga la PRBS.
+5) Aplicar el reset y repetir N_ITERACIONES
+   - Probar en distintos puntos de la secuencia.",VERIFIED,
+2,tx_data_block,TC2_pcs_tx_data_block_format,"1) Setup:
+   - Inicializar el DUT y comenzar un frame válido.
+
+2) Stimulus:
+   - Enviar varios bloques de payload pseudoaleatorio y finalizar el frame.
+
+3) Check:
+   - Verificar header de datos y recuperar el payload original mediante el descrambler de referencia.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lane 0 = /S/ (0xFB).
+   - Datos: Transmitir el payload PRBS.
+   - Final: /T/ (0xFD) y los Idles.
+3) Verificar la salida del DUT
+   - El Checker 1 valida el sync header 2'b01 para los datos y los 64 bits scrambleados.
+4) Verificar el payload de salida
+   - El Checker 1, tras el Descrambler, espera el lock y verifica que no caiga la PRBS recibida.
+5) Aplicar el reset y repetir N_ITERACIONES.",FAIL,Simil sanity
+3,tx_start_lane0,TC3_pcs_tx_start_delimiter_lane_0,"1) Setup:
+   - Inicializar el DUT y enviar Idles.
+
+2) Stimulus:
+   - Enviar varios frames válidos con Start en lane 0.
+
+3) Check:
+   - Verificar header de control y tipo 0x78 después de descramblear.
+   - Confirmar que los datos siguientes al Start se conservan.
+   - Detectar un bloque Start por frame.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lane 0 = /S/ (0xFB, TXC[0]=1).
+   - Datos: Transmitir el payload PRBS.
+   - Final: /T/ con los Idles.
+3) Verificar la salida del DUT
+   - El Checker 1 valida el sync header 2'b10 y el tipo 0x78 tras descramblear.
+4) Verificar el payload de salida
+   - El Checker 1 espera el lock y verifica que no caiga la PRBS recibida.
+5) Aplicar el reset y repetir N_ITERACIONES.",FAIL,Simil sanity
+4,tx_start_lane4,TC4_pcs_tx_start_delimiter_lane_4,"1) Setup:
+   - Inicializar el DUT y enviar Idles.
+
+2) Stimulus:
+   - Enviar varios frames válidos con Start en lane 4 e Idles en lanes 0 a 3.
+
+3) Check:
+   - Verificar header de control y tipo 0x33 después de descramblear.
+   - Confirmar la codificación de los Idles y los datos posteriores al Start.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lanes 0-3 = Idles (0x07, TXC=1), lane 4 = /S/ (0xFB, TXC[4]=1).
+   - Datos: Transmitir el payload PRBS.
+   - Final: /T/ y los Idles.
+3) Verificar la salida del DUT
+   - El Checker 1 valida el sync header 2'b10 y el tipo 0x33 despues de descramblear. Los Idles y datos bien codificados.
+4) Verificar el payload de salida
+   - El Checker 1 espera el lock y verifica que no caiga la PRBS recibida.
+5) Aplicar el reset y repetir N_ITERACIONES.",VERIFIED,"2297, 2299"
+5,tx_start_illegal_lane,TC5_pcs_tx_start_illegal_lane_rejection,"1) Setup:
+   - Inicializar el DUT y enviar Idles.
+
+2) Stimulus:
+   - Inyectar Start en lanes 1, 2, 3, 5, 6 y 7, un caso por vez.
+   - Después de cada caso, enviar Idles y un frame válido.
+
+3) Check:
+   - Detectar el Start mal ubicado y emitir un bloque de error con header de control válido.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Caso de error: Inyectar /S/ (0xFB) en las lanes 1, 2, 3, 5, 6 y 7 (un caso a la vez) con TXC=1, el payload PRBS y /T/.
+   - Caso de control: Enviar los Idles y una secuencia válida con /S/ en la lane 0.
+3) Verificar la salida del DUT
+   - Con el Start mal ubicado, el DUT emite un bloque de error (sync header 2'b10, tipo 0x1E/error).
+4) Verificar el payload de salida
+   - El Checker 1 rechaza la secuencia con error y verifica que la secuencia posterior obtenga el lock y no caiga la PRBS.
+5) Aplicar el reset y repetir N_ITERACIONES
+   - Probar cada lane ilegal.",VERIFIED,"2299,  2316"
+6,tx_terminate_sweep,TC6_pcs_tx_terminate_lane_sweep,"1) Setup:
+   - Inicializar el DUT y enviar Idles.
+
+2) Stimulus:
+   - Enviar frames válidos ubicando Terminate en cada lane, de 0 a 7.
+
+3) Check:
+   - Verificar tipos 0x87, 0x99, 0xAA, 0xB4, 0xCC, 0xD2, 0xE1 y 0xFF, respectivamente, después de descramblear.
+   - Confirmar datos anteriores e Idles posteriores al Terminate.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lane 0 = /S/.
+   - Datos: Transmitir el payload PRBS ajustandolo para probar las distintas posiciones de /T/ de la lane 0 a la 7.
+   - Final: /T/ (0xFD) en las lanes 0 a 7 respectivamente, con los Idles de cierre.
+3) Verificar la salida del DUT
+   - El Checker 1 valida el sync header 2'b10 y los tipos 0x87, 0x99, 0xAA, 0xB4, 0xCC, 0xD2, 0xE1 y 0xFF tras descramblear.
+4) Verificar el payload de salida
+   - El Checker 1 espera el lock y verifica que no caiga la PRBS, haciendo esto mismo para cada prueba.
+5) Aplicar el reset y repetir N_ITERACIONES.",VERIFIED,"2297, 2299"
+7,tx_ordered_set_lane0,TC7_pcs_tx_ordered_set_lane_0,"1) Setup:
+   - Inicializar el DUT y enviar Idles.
+
+2) Stimulus:
+   - Enviar ordered sets Local Fault y Remote Fault con /Q/ en lane 0 e Idles en lanes 4 a 7.
+   - Repetir con ordered sets en lanes 0 y 4.
+
+3) Check:
+   - Verificar tipo 0x4B para el primer caso y 0x55 para el segundo, después de descramblear.
+   - Confirmar O code 0x0 y la conservación de los bytes de estado.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Ordered set: /Q/ (0x9C, TXC=1) en la lane 0 con los Idles en las lanes 4-7. Repetir en las lanes 0 y 4.
+   - Datos: Intercalar secuencias transmitiendo el payload PRBS.
+   - Final: /T/ tras el payload PRBS.
+3) Verificar la salida del DUT
+   - El Checker 1 valida el sync header 2'b10, los tipos 0x4B (lane 0) y 0x55 (lanes 0 y 4), O code 0x0.
+4) Verificar el payload de salida
+   - El Checker 1 valida la recepción de estado, espera el lock y verifica que no caiga la PRBS recibida.
+5) Aplicar el reset y repetir N_ITERACIONES.",VERIFIED,2297-2298
+8,tx_ordered_set_illegal,TC8_pcs_tx_ordered_set_illegal_lane_rejection,"1) Setup:
+   - Inicializar el DUT y enviar Idles.
+
+2) Stimulus:
+   - Inyectar /Q/ en lanes 1, 2, 3, 5, 6 y 7, un caso por vez.
+   - Restaurar Idles después de cada caso.
+
+3) Check:
+   - Detectar la ubicación inválida y emitir un bloque de error con header válido.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Caso de error: Inyectar /Q/ (0x9C) en las lanes 1, 2, 3, 5, 6 y 7, un caso a la vez. Luego los Idles.
+   - Caso de control: Transmitir el payload PRBS tras restaurar los Idles y cerrar con /T/.
+3) Verificar la salida del DUT
+   - El Checker 1 detecta la posición inválida de /Q/ y valida la emisión del bloque de error (2'b10).
+4) Verificar el payload de salida
+   - El Checker 1 verifica que la secuencia posterior obtenga el lock y no caiga la PRBS.
+5) Aplicar el reset y repetir N_ITERACIONES
+   - Probar cada lane inválida.",VERIFIED,"Similares TC8, TC10, TC11"
+9,tx_error_char,TC9_pcs_tx_error_char_injection,"1) Setup:
+   - Inicializar el DUT y comenzar un frame válido.
+
+2) Stimulus:
+   - Insertar /E/ en lane 4 de una palabra de payload. Luego volver a Idles.
+   - Por separado, insertar /E/ en una palabra formada por Idles y enviar después un frame válido.
+
+3) Check:
+   - La mezcla inválida de datos y /E/ genera un bloque de error y tx_bad_block.
+   - El caso entre Idles propaga el error según la clasificación IEEE, manteniendo headers válidos.
+   - Verificar recuperación para el frame posterior.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lane 0 = /S/.
+   - Datos: Transmitir el payload PRBS e inyectar /E/ (0xFE, TXC=1) en la lane 4 como dato.
+   - Inyección en Idle: Por separado, inyectar /E/ durante los Idles y envia una trama con el payload PRBS.
+   - Final: /T/.
+3) Verificar la salida del DUT
+   - La mezcla de datos y /E/ genera un bloque de error y tx_bad_block = 1. Entre los Idles se propaga el error con headers válidos.
+4) Verificar el payload de salida
+   - La trama corrupta es descartada. El Checker 1 verifica que la secuencia siguiente obtenga el lock y no caiga la PRBS.
+5) Aplicar el reset y repetir N_ITERACIONES.",FAIL,
+10,tx_reserved_control,TC10_pcs_tx_reserved_control_rejection,"1) Setup:
+   - Inicializar el DUT y enviar Idles.
+
+2) Stimulus:
+   - Inyectar bloques de controles XGMII no definidos, por ejemplo 0x00, 0x55 y 0xFF con TXC asserted, en distintas lanes.
+   - Probar durante Idles y durante un frame.
+
+3) Check:
+   - Detectar los controles inválidos y propagar error
+   - Mantener headers válidos y recuperar la operación normal.
+   - No confundir controles no definidos con códigos reservados que sí tienen mapeo en Tabla 49-1.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lane 0 = /S/.
+   - Datos: Inyectar controles no definidos (0x00, 0x55, 0xFF con TXC=1) durante el payload PRBS y durante los Idles.
+   - Final: /T/.
+3) Verificar la salida del DUT
+   - El Checker 1 valida el bloque de error con header 2'b10 y tx_bad_block = 1.
+4) Verificar el payload de salida
+   - La trama con controles inválidos es rechazada. El Checker 1 verifica que la secuencia posterior obtenga el lock y no caiga la PRBS.
+5) Aplicar el reset y repetir N_ITERACIONES.",VERIFIED,"Similares TC8, TC10, TC11"
+11,tx_lpi_rejection,TC11_pcs_tx_non_eee_lpi_rejection,"1) Setup:
+   - Inicializar el DUT y confirmar que la configuración evaluada no soporta EEE.
+
+2) Stimulus:
+   - Enviar /LI/ en todas las lanes y luego restaurar Idles.
+
+3) Check:
+   - Según IEEE, se debería clasificar /LI/ como error cuando EEE no está soportado.
+   - Verificar recuperación al restaurar Idles.","1) Aplicar el reset
+   - Confirmar la configuración sin soporte para LPI.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Estímulo LPI: Enviar /LI/ (0x06, TXC=1) en todas las lanes. Restaurar los Idles y enviar /S/.
+   - Datos: secuencia de recuperación transmitiendo el payload PRBS.
+   - Final: /T/.
+3) Verificar la salida del DUT
+   - El Checker 1 clasifica /LI/ como error, cuando está sin soporte, y emite bloques de error.
+4) Verificar el payload de salida
+   - Tras restaurar los Idles, el Checker 1 espera el lock y verifica que no caiga la PRBS recibida.
+5) Aplicar el reset y repetir N_ITERACIONES.",VERIFIED,"Similares TC8, TC10, TC11"
+12,tx_start_in_packet,TC12_pcs_tx_start_inside_packet_error,"1) Setup:
+   - Inicializar el DUT y comenzar un frame válido.
+
+2) Stimulus:
+   - Insertar otro Start en lane 0 antes de enviar Terminate.
+   - Luego enviar Idles y un frame válido.
+
+3) Check:
+   - Detectar el error de secuencia y emitir un bloque de error.
+   - Verificar recuperación para el frame posterior.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lane 0 = /S/.
+   - Datos: Transmitir el payload PRBS e inyectar un segundo /S/ (0xFB) en la lane 0 antes de /T/.
+   - Final: Restaurar los Idles y enviar una secuencia nueva transmitiendo el payload PRBS con /T/.
+3) Verificar la salida del DUT
+   - El Checker 1 detecta el error de secuencia y emite un bloque de error (tx_bad_block = 1).
+4) Verificar el payload de salida
+   - La primera trama es descartada. El Checker 1 verifica que la secuencia posterior obtenga el lock y no caiga la PRBS.
+5) Aplicar el reset y repetir N_ITERACIONES.",VERIFIED,
+13,tx_scrambler,TC13_pcs_tx_scrambler_polynomial_verification,"1) Setup:
+   - Inicializar el DUT y permitir la convergencia del descrambler de referencia.
+
+2) Stimulus:
+   - Enviar frames válidos con payload de ceros, unos, AA/55 y bytes de la PBRS.
+
+3) Check:
+   - Recuperar exactamente los datos usando el polinomio 1 + x^39 + x^58.
+   - Verificar scrambling continuo de todo el payload de los bloques, incluidos campos de control. Los headers no se scramblean.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lane 0 = /S/.
+   - Datos: secuencias válidas transmitiendo el payload PRBS.
+   - Final: /T/ con los Idles.
+3) Verificar la salida del DUT
+   - El Checker 1 valida el scrambling con G(x) = 1 + x^39 + x^58 sobre todo el bloque. 
+4) Verificar el payload de salida
+   - El Checker 1, tras el Descrambler de referencia, espera el lock y verifica que no caiga la PRBS recibida.
+5) Aplicar el reset y repetir N_ITERACIONES.",FAIL,Simil sanity
+14,rx_invalid_sync,TC15_pcs_rx_invalid_sync_header,"1) Setup:
+ - Inicializar PCS RX con tráfico válido por SerDes y establecer block lock.
+
+2) Stimulus:
+ - Alterar únicamente el header de un bloque a 00. Repetir por separado con 11.
+
+3) Check:
+ - Detectar el bloque inválido y observar /E/ con RXC asserted en Checker 2.
+ - Mantener block lock ante un único header inválido aislado.","1) Aplicar el reset
+   - Poner reset = 0 tras N ciclos y enviar los Idles hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lane 0 = /S/.
+   - Datos: Transmitir el payload PRBS y alterar el sync header de un bloque a 2'b00. Repetir con 2'b11.
+   - Final: /T/.
+3) Verificar la salida del DUT
+   - El Checker 3 confirma que el DUT mantiene rx_block_lock = 1 ante un solo sync header inválido aislado y setea rx_bad_block = 1.
+4) Verificar el payload de salida
+   - El Checker 3 confirma que tras la secuencia corrupta, el DUT restablece rx_bad_block = 0 y mantiene la sincronización.
+5) Aplicar el reset y repetir N_ITERACIONES
+   - Probar para los headers 00 y 11.",VERIFIED,
+16,rx_reserved_block,TC16_pcs_rx_reserved_block_type,"1) Setup:
+   - Inicializar PCS RX por SerDes y esperar sincronización.
+   - Usar una fuente de bloques de referencia con scrambling continuo.
+
+2) Stimulus:
+   - Enviar un bloque con header de control válido y block type reservado 0x00 antes del scrambling.
+   - Luego restaurar tráfico válido.
+
+3) Check:
+   - Checker 2 observa /E/ y recuperación posterior.
+   - Mantener block lock. El header sigue siendo válido.","1) Aplicar el reset
+   - Inicializar el PCS RX por SerDes hasta el block lock.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lane 0 = /S/.
+   - Datos: Transmitir el payload PRBS e inyectar un bloque con sync header 2'b10 y block type reservado 0x00 antes del scrambler. Después restaurar el trafico normal.
+   - Final: /T/.
+3) Verificar la salida del DUT
+   - El Checker 3 confirma que el DUT detecta el block type reservado seteando rx_bad_block = 1 y mantiene rx_block_lock = 1.
+4) Verificar el payload de salida
+   - El Checker 3 confirma que en la secuencia válida posterior el DUT restablece rx_bad_block = 0 y mantiene la sincronización estable.
+5) Aplicar el reset y repetir N_ITERACIONES.",VERIFIED,"Similares TC16, TC19"
+17,rx_invalid_control,TC17_pcs_rx_invalid_control_code,"1) Setup:
+ - Inicializar PCS RX por SerDes y esperar sincronización.
+ - Usar una fuente de bloques de referencia con scrambling continuo.
+
+2) Stimulus:
+ - Enviar un bloque tipo 0x1E con un C code de 7 bits no definido en Tabla 49-1, por ejemplo 0x01.
+ - Mantener válidos el header y los demás campos.
+
+3) Check:
+ - Checker 2 observa /E/ con RXC asserted.
+ - Mantener block lock y recuperar recepción normal al restaurar bloques válidos.","1) Aplicar el reset
+   - Inicializar el PCS RX por SerDes hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: /S/ en la lane 0.
+   - Datos: Transmitir el payload PRBS e inyectar un bloque tipo 0x1E con C code no definido (ej. 0x01).
+   - Final: /T/.
+3) Verificar la salida del DUT
+   - El Checker 3 confirma que el DUT detecta el control inválido seteando rx_bad_block = 1 y mantiene rx_block_lock = 1.
+4) Verificar el payload de salida
+   - El Checker 3 confirma que en la secuencia siguiente el DUT restablece rx_bad_block = 0 y mantiene la sincronización estable.
+5) Aplicar el reset y repetir N_ITERACIONES.",VERIFIED,
+18,rx_invalid_ordered_set,TC18_pcs_rx_invalid_ordered_set_code,"1) Setup:
+ - Inicializar PCS RX por SerDes y esperar sincronización.
+ - Usar una fuente de bloques de referencia con scrambling continuo.
+
+2) Stimulus:
+ - Enviar un bloque de ordered set con O code no definido, por ejemplo 0x1.
+ - Mantener válidos el header, el tipo de bloque y los demás campos.
+
+3) Check:
+ - Checker 2 observa /E/ en lugar de un ordered set válido.
+ - Mantener block lock y verificar recuperación posterior.","1) Aplicar el reset
+   - Inicializar el PCS RX por SerDes hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Estímulo: Inyectar un bloque ordered set con O code no definido (ej. 0x1). Luego los Idles.
+   - Datos: Transmitir el payload PRBS.
+   - Final: /T/.
+3) Verificar la salida del DUT
+   - El Checker 3 confirma que el DUT detecta el ordered set inválido seteando rx_bad_block = 1 y mantiene rx_block_lock = 1.
+4) Verificar el payload de salida
+   - El Checker 3 confirma que en la secuencia posterior el DUT restablece rx_bad_block = 0 y mantiene la sincronización estable.
+5) Aplicar el reset y repetir N_ITERACIONES.",VERIFIED,
+19,rx_wrong_header,TC19_pcs_rx_wrong_header_category,"1) Setup:
+   - Inicializar PCS RX por SerDes, esperar sincronización y comenzar un frame válido.
+
+2) Stimulus:
+   - Cambiar el header de un bloque de datos por un header de control (al reves ""verificar"").
+   - Elegir datos cuyo primer byte, después de descramblear, sea 0x00 para representar un block type reservado.
+
+3) Check:
+   - Checker 2 observa /E/ por el formato inválido.
+   - Mantener block lock. El header cambiado sigue siendo una combinación válida.","1) Aplicar el reset
+   - Inicializar el PCS RX por SerDes hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lane 0 = /S/.
+   - Datos: Transmitir el payload PRBS y cambiar el sync header de datos 2'b01 por control 2'b10, con el primer byte descrambleado en block type reservado.
+   - Final: /T/.
+3) Verificar la salida del DUT
+   - El Checker 3 confirma que el DUT detecta el formato de bloque inválido seteando rx_bad_block = 1 y mantiene rx_block_lock = 1.
+4) Verificar el payload de salida
+   - El Checker 3 confirma que en la secuencia siguiente el DUT restablece rx_bad_block = 0 y mantiene la sincronización estable.
+5) Aplicar el reset y repetir N_ITERACIONES.",FAIL,"Similares TC16, TC19"
+20,rx_skew,TC20_skew,"1) Setup:
+   - Inicializar PCS RX por SerDes, esperar sincronización y comenzar un frame válido.
+
+2) Stimulus:
+   - En el serdes, introducir skew. Tener en cuenta, esto actualmente no está implementado en el draw.io.
+   - Elegir datos cuyo primer byte, después de descramblear, sea 0x00 para representar un block type reservado.
+
+3) Check:
+   - Se deberia recibir datos correctamente alineados","1) Aplicar el reset
+   - Inicializar el PCS RX por SerDes hasta la sincronización.
+2) Enviar la secuencia de datos válida. EN y VALID siempre seteados
+   - Inicio: Lane 0 = /S/.
+   - Datos: El Generador 2 introduce skew de bits en el SerDes dentro de lo permitido por la normal. Se trasmite el payload PRBS.
+   - Final: El símbolo /T/ final y los Idles.
+3) Verificar la salida del DUT
+   - El Checker 3 valida los pulsos de serdes_rx_bitslip y la recuperación de rx_block_lock = 1.
+4) Verificar el payload de salida
+   - El Checker 3 verifica que tras el alineamiento por bitslip se alcance rx_block_lock = 1 y se mantenga la sincronización estable sin caídas.
+5) Aplicar el reset y repetir N_ITERACIONES.
+   - Probar distintos valores de skew de bits (0 a 65 bits).",,
