@@ -9,9 +9,8 @@ Entorno de verificación del PHY Ethernet 10G de **Taxi**, cubriendo:
 DUT: `taxi_eth_phy_10g` (RTL de Taxi como **submódulo**, pinneado a
 `cc70b270b910d369ab1ad7b3855e76399fd461f1`).
 
-> El repositorio está en fase de migración: la estructura y el submódulo ya
-> están armados; los testbenches se portan desde el flujo `step2step`
-> (XGMII + PCS) en las próximas iteraciones.
+> Migrado desde el flujo `step2step` y adaptado a la interfaz Taxi
+> (`data/hdr` + `valid`). Corre con Vivado xsim.
 
 ---
 
@@ -23,21 +22,27 @@ taxi-eth-10g-verification/
 ├── tb/
 │   ├── common/                 # paquetes y utilidades compartidas
 │   │                           #   eth_phy_10g_tb_pkg, lfsr_prbs_pkg,
-│   │                           #   pcs_ref_pkg, xgmii_test_helpers.svh
+│   │                           #   pcs_ref_pkg
 │   ├── agents/
 │   │   ├── xgmii/              # agente TX, monitor RX, checker de legalidad
 │   │   └── pcs/                # Checker 1 (TX), Checker 3 (block lock),
 │   │                           #   lfsr_prbs_check
 │   ├── channel/                # modelo del PMA/SerDes (skew + bitslip)
-│   ├── env/                    # entornos: XGMII y PCS/RX híbrido
+│   ├── env/                    # entorno PCS/RX híbrido
 │   ├── generators/             # Generador 2 (bloques 66b + impairments)
-│   ├── templates/              # plantillas no compiladas
 │   └── tests/
 │       ├── xgmii/              # tests Clause 46
 │       └── pcs/                # tests Clause 49
 ├── docs/                       # normas (PDF), notas, plan de pruebas
 ├── diagrams/                   # diagramas .drawio
-├── tools/                      # scripts de simulación (xsim/Vivado), filelists
+├── sim/                        # flujo de simulación (xsim)
+│   ├── run.sh                  # CLI: list/all/<test>/--wave/--gui
+│   ├── run_sim.tcl             # xvlog -> xelab -> xsim + PASS/FAIL
+│   ├── check_rtl_unchanged.sh  # guard del pin del submódulo Taxi
+│   ├── filelist_rtl.f          # RTL Taxi
+│   ├── filelist_tb.f           # infraestructura del TB
+│   ├── build/                  # generado (gitignored)
+│   └── results/                # generado: logs + summary.txt (gitignored)
 ├── README.md
 └── .gitignore
 ```
@@ -118,16 +123,33 @@ git commit -m "Bump Taxi a <commit>"
 
 ## 5. Cómo correr
 
-Pendiente de la migración. El flujo previsto es **Vivado xsim**:
+Flujo **Vivado xsim** (xvlog → xelab → xsim), orquestado desde `sim/`:
 
 ```bash
-# cuando esté migrado
-./tools/run.sh list
-./tools/run.sh all
+./sim/run.sh list
+./sim/run.sh step0_smoke
+./sim/run.sh step1a
+./sim/run.sh step1b
+./sim/run.sh step2_rx
+./sim/run.sh step2_rx +FULL_SWEEP            # 66 offsets
+./sim/run.sh step2_rx +FULL_SWEEP +LOOPBACK
+./sim/run.sh step2_negative
+./sim/run.sh all
 ```
 
-Los scripts de simulación vivirán en `tools/` (orquestador xsim, filelists,
-runner de tests) y los artefactos en `build/` y `results/` (ignorados por git).
+Tests:
+
+| Test | Qué cubre |
+|---|---|
+| `tb_step0_smoke` | compilación/elaboración + autotest de `pcs_ref_pkg` |
+| `tb_step1a_agent` | agente XGMII TX → monitor RX + legalidad (sin DUT) |
+| `tb_step1b_pcs_tx` | XGMII → PCS TX → Checker 1 |
+| `tb_step2_rx` | skew 0..65 + block lock + pérdida/readquisición (Checker 3) |
+| `tb_step2_negative` | BT reservado, control ilegal, headers inválidos, `/T/` sin `/S/` |
+
+Logs y resumen en `sim/results/`; artefactos xsim en `sim/build/` (ambos
+gitignored). El guard `sim/check_rtl_unchanged.sh` verifica que el submódulo
+Taxi siga en el commit pinneado y sin cambios locales.
 
 ---
 
