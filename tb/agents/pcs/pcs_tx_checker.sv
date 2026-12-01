@@ -1,5 +1,5 @@
-// =============================================================================
-// pcs_tx_checker.sv  --  Checker 1: PCS TX (10GBASE-R)
+// --------------------- pcs_tx_checker.sv  --  Checker 1 ---------------------
+// Checker 1: PCS TX (10GBASE-R)
 //
 // Idea: NO depende del agente ni de la PRBS. Monitorea lo que REALMENTE entra
 // al DUT (XGMII) y lo que sale (serdes hdr + data), y compara:
@@ -24,9 +24,11 @@
 //     del DUT) y no se compara.
 //   * La alineacion entrada<->salida (latencia del DUT) se resuelve sola: se
 //     descartan bloques hasta que uno coincide con la primera palabra NO idle.
-//   * Esta fase asume estimulo LEGAL. Palabras ilegales se cuentan en
-//     stim_illegal y no se comparan (la inyeccion de /E/ es la fase siguiente).
-// =============================================================================
+//   * Esta fase asume estimulo LEGAL por defecto. Con expect_errors=1 tambien
+//     compara palabras ILEGALES contra el bloque de error que debe emitir el
+//     DUT (EBLOCK_T o /E/ inline). Sin expect_errors, las palabras ilegales se
+//     cuentan en stim_illegal y no se comparan.
+// ---------------------
 `timescale 1ns / 1ps
 
 module pcs_tx_checker
@@ -43,6 +45,8 @@ module pcs_tx_checker
 ) (
   input wire logic        clk,
   input wire logic        rst,
+  input wire logic        enable,       // 0 = checker deshabilitado (no compara)
+  input wire logic        expect_errors,// 1 = compara palabras ILEGALES (EBLOCK_T)
 
   // ---- Entrada al DUT (XGMII, 64 bits) --------------------------------------
   input wire logic [63:0] xgmii_txd,
@@ -63,6 +67,8 @@ module pcs_tx_checker
   output logic [31:0]     stim_illegal      = '0,
   output logic [31:0]     zero_rec_errors   = '0,
   output logic [31:0]     zero_rec_blocks   = '0,
+  output logic [31:0]     error_blocks_checked = '0,
+  output logic [31:0]     error_mismatch       = '0,
   output logic            aligned           = 1'b0,
   output logic            all_ok
 );
@@ -87,7 +93,8 @@ module pcs_tx_checker
                && (mismatch_errors == 0)
                && (unmatched_blocks == 0)
                && (stim_illegal    == 0)
-               && (zero_rec_errors == 0);
+               && (zero_rec_errors == 0)
+               && (error_mismatch  == 0);
 
   // ---------------------------------------------------------------------------
   // Cuenta cobertura del bloque que se acaba de comparar.
@@ -126,6 +133,8 @@ module pcs_tx_checker
     logic [57:0] h0;
     xgmii_w_t    w;
     pcs_blk_t    eb;
+    pcs_blk_t    ee;      // bloque esperado para una palabra ilegal
+    bit          bad_exp; // tx_bad_block esperado (no se compara aca)
     bit          is_data;
     bit          zero_data;
     int unsigned idx;
@@ -166,6 +175,9 @@ module pcs_tx_checker
     if (idx == 0) return;
 
     // ------------------------ fase de alineacion -----------------------------
+    // El DUT tiene latencia. No hace falta conocerla: se descartan las palabras
+    // idle iniciales y se espera hasta que el bloque recibido coincida con la
+    // primera palabra NO idle. Ese es el punto de alineacion.
     if (!aligned) begin
       // Las palabras idle iniciales no sirven para alinear: se descartan
       while (in_q.size() > 0 && is_idle_word(in_q[0])) void'(in_q.pop_front());
@@ -178,13 +190,30 @@ module pcs_tx_checker
       w  = in_q[0];
       eb = encode_word(w, 1'b0);
       if (!eb.legal) begin
-        stim_illegal++;
-        $error("[PCS_TX_CHK] primera palabra no-idle es ILEGAL: d=%h c=%b", w.d, w.c);
-        void'(in_q.pop_front());
+        if (expect_errors) begin
+          // El primer bloque no-idle es un error: tambien sirve para alinear.
+          ee = encode_error(w, bad_exp);
+          if (is_data == ee.is_data && pl == ee.payload) begin
+            void'(in_q.pop_front());
+            ref_in_frame = 1'b0;
+            aligned      = 1'b1;
+            error_blocks_checked++;
+          end else begin
+            error_mismatch++;
+            $error("[PCS_TX_CHK] blk%0d: primer bloque de error distinto | xgmii d=%h c=%b | esperado=%h recibido(descr)=%h",
+                   idx, w.d, w.c, ee.payload, pl);
+            void'(in_q.pop_front());
+          end
+        end else begin
+          stim_illegal++;
+          $error("[PCS_TX_CHK] primera palabra no-idle es ILEGAL: d=%h c=%b", w.d, w.c);
+          void'(in_q.pop_front());
+        end
         return;
       end
 
       if (is_data == eb.is_data && pl == eb.payload) begin
+        // Coincidio: a partir de aca entrada y salida avanzan 1:1.
         void'(in_q.pop_front());
         ref_in_frame = eb.in_frame_next;
         aligned      = 1'b1;
@@ -216,11 +245,29 @@ module pcs_tx_checker
     eb = encode_word(w, ref_in_frame);
 
     if (!eb.legal) begin
-      // El estandar exige EBLOCK_T; se verifica en la fase de inyeccion de errores
-      stim_illegal++;
+      if (expect_errors) begin
+        // --------------------- palabra ilegal: se compara el error ----------
+        // El DUT debe emitir EBLOCK_T o un bloque de control con /E/ inline,
+        // segun el contexto. encode_error() modela las dos reacciones.
+        ee = encode_error(w, bad_exp);
+        if (is_data != ee.is_data) begin
+          error_mismatch++;
+          $error("[PCS_TX_CHK] blk%0d: header de error esperado=CTRL recibido=%s | xgmii d=%h c=%b",
+                 idx, is_data ? "DATA" : "CTRL", w.d, w.c);
+        end else if (pl !== ee.payload) begin
+          error_mismatch++;
+          $error("[PCS_TX_CHK] blk%0d: payload de error distinto | xgmii d=%h c=%b | esperado=%h recibido(descr)=%h | bad=%0b",
+                 idx, w.d, w.c, ee.payload, pl, bad_exp);
+        end else begin
+          error_blocks_checked++;
+        end
+      end else begin
+        // Fase legal: una palabra ilegal es un error del estimulo, no del DUT.
+        stim_illegal++;
+        $warning("[PCS_TX_CHK] blk%0d: palabra XGMII ilegal d=%h c=%b (no se compara)",
+                 idx, w.d, w.c);
+      end
       ref_in_frame = 1'b0;
-      $warning("[PCS_TX_CHK] blk%0d: palabra XGMII ilegal d=%h c=%b (no se compara)",
-               idx, w.d, w.c);
       return;
     end
     ref_in_frame = eb.in_frame_next;
@@ -258,10 +305,12 @@ module pcs_tx_checker
     end else begin
       // Primero se registra la entrada, luego se procesa la salida
       // (cubre DUT con latencia 0).
-      if (xgmii_tx_valid)
-        in_q.push_back('{d: xgmii_txd, c: xgmii_txc});
-      if (serdes_tx_valid)
-        process_block(serdes_tx_hdr, serdes_tx_data);
+      if (enable) begin
+        if (xgmii_tx_valid)
+          in_q.push_back('{d: xgmii_txd, c: xgmii_txc});
+        if (serdes_tx_valid)
+          process_block(serdes_tx_hdr, serdes_tx_data);
+      end
     end
   end
 
@@ -274,6 +323,8 @@ module pcs_tx_checker
     $display("[PCS_TX_CHK] alineado=%0b vistos=%0d comparados=%0d", aligned, blocks_seen, blocks_checked);
     $display("[PCS_TX_CHK] hdr_err=%0d mismatch=%0d sin_par=%0d ilegales=%0d pendientes=%0d",
              hdr_errors, mismatch_errors, unmatched_blocks, stim_illegal, in_q.size());
+    $display("[PCS_TX_CHK] errores: bloques=%0d mismatch=%0d expect_errors=%0b",
+             error_blocks_checked, error_mismatch, expect_errors);
     $display("[PCS_TX_CHK] zeros: bloques=%0d errores_rec=%0d", zero_rec_blocks, zero_rec_errors);
     $display("[PCS_TX_CHK] cobertura: data=%0d", data_blocks);
     $display("[PCS_TX_CHK] BT 1E=%0d 2D=%0d 33=%0d 66=%0d 55=%0d 78=%0d 4B=%0d",
@@ -283,8 +334,10 @@ module pcs_tx_checker
              bt_count[8'h87], bt_count[8'h99], bt_count[8'hAA], bt_count[8'hB4],
              bt_count[8'hCC], bt_count[8'hD2], bt_count[8'hE1], bt_count[8'hFF]);
     $display("[PCS_TX_CHK] RESULTADO: %s",
-             ((aligned && blocks_checked > 0 && hdr_errors == 0 && mismatch_errors == 0 &&
-               unmatched_blocks == 0 && stim_illegal == 0 && zero_rec_errors == 0 &&
+             (!enable) ? "PASS (deshabilitado)" :
+             ((aligned && (blocks_checked > 0 || error_blocks_checked > 0) &&
+               hdr_errors == 0 && mismatch_errors == 0 && unmatched_blocks == 0 &&
+               stim_illegal == 0 && zero_rec_errors == 0 && error_mismatch == 0 &&
                in_q.size() <= END_PENDING_MAX) ? "PASS" : "FAIL"));
   end
 

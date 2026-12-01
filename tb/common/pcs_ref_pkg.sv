@@ -1,5 +1,4 @@
-// =============================================================================
-// pcs_ref_pkg.sv
+// --------------------- pcs_ref_pkg.sv ---------------------
 // Modelo de referencia INDEPENDIENTE del RTL (escrito desde el estandar):
 //   - IEEE 802.3 Cl.49 Fig. 49-7  : formatos de bloque 64b/66b
 //   - IEEE 802.3 Cl.49.2.6        : scrambler G(x) = 1 + x^39 + x^58
@@ -8,7 +7,7 @@
 //   * XGMII: lane 0 = bits [7:0], ctrl[0] = lane 0.
 //   * Payload de 64 bits: bit 0 = primer bit transmitido, block type en [7:0].
 //   * Scrambler procesa bit 0 primero. Los 2 bits de sync header NO se scramblean.
-// =============================================================================
+// ---------------------
 `timescale 1ns / 1ps
 
 package pcs_ref_pkg;
@@ -111,10 +110,13 @@ package pcs_ref_pkg;
 
     // ------------------------- dentro de una trama ---------------------------
     if (in_frame) begin
+      // 8 lanes de datos puros -> bloque DATA (sync 10), payload = w.d
       if (w.c == 8'h00) begin
         r = '{legal: 1'b1, is_data: 1'b1, payload: w.d, in_frame_next: 1'b1};
         return r;
       end
+      // Busca /T/: las lanes k..7 son control y la lane k es TERMINATE.
+      // El block type depende de la lane donde cae /T/ (BT_T[k]).
       for (int k = 0; k < 8; k++) begin
         tmask = 8'hFF << k;                       // lanes k..7 de control
         if (w.c == tmask && w.d[8*k +: 8] == X_TERM) begin
@@ -130,7 +132,7 @@ package pcs_ref_pkg;
     end
 
     // ------------------------- fuera de trama --------------------------------
-    // C0..C7 (idles / errores)
+    // C0..C7 (idles / errores) -> BT_CTRL + 7 bits de codigo por lane
     if (w.c == 8'hFF) begin
       pl[7:0] = BT_CTRL;
       if (pack_ctrl(w, 0, 7, 8, pl))
@@ -138,14 +140,14 @@ package pcs_ref_pkg;
       return r;
     end
 
-    // S0 D1..D7
+    // S0 D1..D7 -> BT_S0 (inicio de trama en lane 0)
     if (w.c == 8'h01 && d0 == X_START) begin
       r = '{legal: 1'b1, is_data: 1'b0,
             payload: {w.d[63:8], BT_S0}, in_frame_next: 1'b1};
       return r;
     end
 
-    // C0..C3 + (S4 | O4) + D5..D7
+    // C0..C3 + (S4 | O4) + D5..D7 -> BT_C4_S4 o BT_C4_O4
     if (w.c == 8'h1F) begin
       if (d4 == X_START) begin
         pl[7:0] = BT_C4_S4;
@@ -164,7 +166,7 @@ package pcs_ref_pkg;
       return r;
     end
 
-    // O0 D1..D3 + (S4 | O4) + D5..D7
+    // O0 D1..D3 + (S4 | O4) + D5..D7 -> BT_O0_S4 o BT_O0_O4
     if (w.c == 8'h11 && to_o4(d0, o0)) begin
       pl[31:8]  = w.d[31:8];
       pl[35:32] = o0;
@@ -180,7 +182,7 @@ package pcs_ref_pkg;
       return r;
     end
 
-    // O0 D1..D3 + C4..C7
+    // O0 D1..D3 + C4..C7 -> BT_O0_C4
     if (w.c == 8'hF1 && to_o4(d0, o0)) begin
       pl[7:0]   = BT_O0_C4;
       pl[31:8]  = w.d[31:8];
@@ -190,19 +192,67 @@ package pcs_ref_pkg;
       return r;
     end
 
-    return r;  // ilegal
+    return r;  // ilegal: ninguna combinacion de la Fig. 49-7
+  endfunction
+
+  // ---- Encoder de referencia para palabras XGMII ILEGALES -------------------
+  // El PCS TX de Taxi tiene dos reacciones distintas, y el modelo debe
+  // predecir las dos para poder compararlas:
+  //
+  //   1) palabra todo-control (c = 8'hFF):
+  //      conserva BT_CTRL y reemplaza por /E/ SOLO las lanes cuyo codigo de
+  //      control no esta definido (o que son datos con ctrl=1).
+  //      tx_bad_block = 1.
+  //
+  //   2) cualquier otra palabra sin formato valido:
+  //      EBLOCK_T = BT_CTRL + las 8 C codes en /E/.
+  //      tx_bad_block = 1.
+  //
+  // bad = 1 si el DUT debe activar tx_bad_block con esta palabra.
+  // Las palabras legales NO pasan por aca: se codifican con encode_word().
+  // ---------------------
+  function automatic pcs_blk_t encode_error(input xgmii_w_t w, output bit bad);
+    pcs_blk_t   r;
+    logic [6:0] c7;
+    int         ln;
+
+    r   = '{legal: 1'b0, is_data: 1'b0, payload: '0, in_frame_next: 1'b0};
+    bad = 1'b0;
+    r.payload[7:0] = BT_CTRL;
+
+    if (w.c == 8'hFF) begin
+      // --------------------- todo control: /E/ por lane invalida ------------
+      for (ln = 0; ln < 8; ln++) begin
+        if (to_c7(w.d[8*ln +: 8], c7))
+          r.payload[8+7*ln +: 7] = c7;
+        else begin
+          r.payload[8+7*ln +: 7] = 7'h1E;
+          bad = 1'b1;
+        end
+      end
+    end else begin
+      // --------------------- sin formato: EBLOCK_T -------------------------
+      for (ln = 0; ln < 8; ln++)
+        r.payload[8+7*ln +: 7] = 7'h1E;
+      bad = 1'b1;
+    end
+
+    return r;
   endfunction
 
   // ---- Scrambler / descrambler autosincronizado: 1 + x^39 + x^58 -----------
   // st[0] = bit mas reciente. Taps en st[38] (x^-39) y st[57] (x^-58).
   // Scrambler:   realimenta con el bit SCRAMBLEADO.
   // Descrambler: realimenta con el bit RECIBIDO.
+  //
+  // El lazo se actualiza dentro del for: por eso st[38]/st[57] van cambiando
+  // a medida que se procesan los 64 bits. Eso reproduce el polinomio bit a bit.
   function automatic logic [63:0] scramble(input logic [63:0] din,
                                            ref   logic [57:0] st);
     logic [63:0] s;
     for (int i = 0; i < 64; i++) begin
-      s[i] = din[i] ^ st[38] ^ st[57];
-      st   = {st[56:0], s[i]};
+      s[i] = din[i] ^ st[38] ^ st[57];  // tap x^39 y x^58
+      st   = {st[56:0], s[i]};          // el bit nuevo entra en st[0]
     end
     return s;
   endfunction
@@ -212,7 +262,7 @@ package pcs_ref_pkg;
     logic [63:0] d;
     for (int i = 0; i < 64; i++) begin
       d[i] = rx[i] ^ st[38] ^ st[57];
-      st   = {st[56:0], rx[i]};
+      st   = {st[56:0], rx[i]};         // realimenta el bit recibido, no el dato
     end
     return d;
   endfunction

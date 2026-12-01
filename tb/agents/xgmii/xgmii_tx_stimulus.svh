@@ -110,3 +110,100 @@ task automatic set_queued_byte(input int queue_idx,  //
   tx_queue[queue_idx] =
       set_byte(tx_queue[queue_idx], lane, value, is_control);
 endtask
+
+// ---------------------------------------------------------------------------
+// Estimulos para los casos negativos de TX.
+// Todos arman la palabra XGMII completa: las lanes que no se mencionan quedan
+// como idle (control) o como dato, segun el formato que se quiera provocar.
+// ---------------------------------------------------------------------------
+
+// /S/ en una lane arbitraria. Para lane 0/4 es legal; para el resto el PCS TX
+// debe responder con EBLOCK_T (o /E/ inline si la palabra queda todo-control).
+task automatic push_start_at(input int lane);
+  xgmii_word_t word;
+  word = '0;
+  for (int ln = 0; ln < lane; ln++)
+    word = set_byte(word, ln, CTRL_IDLE, 1'b1);
+  word = set_byte(word, lane, CTRL_START, 1'b1);
+  for (int ln = lane + 1; ln < LANES_PER_WORD; ln++)
+    word = set_byte(word, ln, 8'hA5, 1'b0);
+  tx_queue.push_back(word);
+endtask
+
+// Ordered set /Q/ legal:
+//   lane4=0 -> /Q/ en lane 0 (BT 0x4B)
+//   lane4=1 -> /Q/ en lanes 0 y 4 (BT 0x55)
+task automatic push_ordered_set(input bit lane4 = 1'b0);
+  xgmii_word_t word;
+  word = '0;
+  word = set_byte(word, 0, CTRL_SEQ_OS, 1'b1);
+  for (int ln = 1; ln <= 3; ln++)
+    word = set_byte(word, ln, 8'hA5, 1'b0);
+  if (lane4) begin
+    word = set_byte(word, 4, CTRL_SEQ_OS, 1'b1);
+    for (int ln = 5; ln < LANES_PER_WORD; ln++)
+      word = set_byte(word, ln, 8'h5A, 1'b0);
+  end else begin
+    for (int ln = 4; ln < LANES_PER_WORD; ln++)
+      word = set_byte(word, ln, CTRL_IDLE, 1'b1);
+  end
+  tx_queue.push_back(word);
+endtask
+
+// Ordered set /Q/ en lane 4 (BT 0x2D), lanes 0..3 idle.
+task automatic push_ordered_set_lane4();
+  xgmii_word_t word;
+  word = '0;
+  for (int ln = 0; ln < 4; ln++)
+    word = set_byte(word, ln, CTRL_IDLE, 1'b1);
+  word = set_byte(word, 4, CTRL_SEQ_OS, 1'b1);
+  for (int ln = 5; ln < LANES_PER_WORD; ln++)
+    word = set_byte(word, ln, 8'hA5, 1'b0);
+  tx_queue.push_back(word);
+endtask
+
+// /Q/ en una lane ilegal (1,2,3,5,6,7).
+task automatic push_ordered_set_at(input int lane);
+  xgmii_word_t word;
+  word = '0;
+  for (int ln = 0; ln < lane; ln++)
+    word = set_byte(word, ln, CTRL_IDLE, 1'b1);
+  word = set_byte(word, lane, CTRL_SEQ_OS, 1'b1);
+  for (int ln = lane + 1; ln < LANES_PER_WORD; ln++)
+    word = set_byte(word, ln, 8'hA5, 1'b0);
+  tx_queue.push_back(word);
+endtask
+
+// Palabra de datos (todo control=0) con un caracter de control inyectado en
+// una lane. Se usa para /E/ dentro de trama o para un codigo no definido.
+task automatic push_data_word_with_control(input int lane, input logic [7:0] code);
+  xgmii_word_t word;
+  word = '0;
+  for (int ln = 0; ln < LANES_PER_WORD; ln++)
+    word = set_byte(word, ln, 8'h5A, 1'b0);
+  word = set_byte(word, lane, code, 1'b1);
+  tx_queue.push_back(word);
+endtask
+
+// Palabra todo-control (idles) con un caracter de control en una lane.
+// Sirve para /E/ entre idles o para un codigo de control reservado.
+task automatic push_idle_with_control(input int lane, input logic [7:0] code);
+  xgmii_word_t word;
+  word = IDLE_WORD;
+  word = set_byte(word, lane, code, 1'b1);
+  tx_queue.push_back(word);
+endtask
+
+// Trama corta con /S/ en lane 0, una palabra de datos con un control inyectado
+// y sin /T/: la trama corrupta se abandona con idles.
+task automatic push_short_frame_with_control(input int lane, input logic [7:0] code);
+  xgmii_word_t word;
+  // /S/ en lane 0 + 7 bytes de datos
+  word = '0;
+  word = set_byte(word, 0, CTRL_START, 1'b1);
+  for (int ln = 1; ln < LANES_PER_WORD; ln++)
+    word = set_byte(word, ln, 8'hA5, 1'b0);
+  tx_queue.push_back(word);
+  // palabra de datos con el control inyectado
+  push_data_word_with_control(lane, code);
+endtask

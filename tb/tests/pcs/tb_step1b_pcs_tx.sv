@@ -1,5 +1,5 @@
-// =============================================================================
-// tb_step1b_pcs_tx.sv — Paso 1B: AGENTE XGMII -> DUT PCS TX -> CHECKER 1
+// --------------------- tb_step1b_pcs_tx.sv ---------------------
+// Paso 1B: AGENTE XGMII -> DUT PCS TX -> CHECKER 1
 //
 //   xgmii_tx_agent --XGMII--> [ taxi_eth_phy_10g_tx ] --serdes_tx_data/hdr--> pcs_tx_checker
 //                        \______ (el checker tambien mira la entrada) ______/
@@ -7,6 +7,10 @@
 // Casos (plusarg +CASE=<nombre>, default "all"):
 //   smoke | start_lane0 | start_lane4 | term_lanes | lengths | back_to_back
 //   | zeros | random
+//   | async_reset | illegal_start | ordered_set | error_char | reserved_control
+//
+// Los ultimos cinco son negativos: inyectan XGMII ilegal y verifican que el
+// DUT emita EBLOCK_T o /E/ inline, active tx_bad_block y se recupere.
 //
 // Plusargs:
 //   +CASE=<nombre>     ejecuta un caso (default: all)
@@ -16,7 +20,7 @@
 // Nota: los contadores del checker son ACUMULATIVOS (el rst solo limpia la
 // alineacion, no los resultados). Por eso cada caso se verifica por DELTA con
 // un snapshot tomado en begin_case().
-// =============================================================================
+// ---------------------
 `timescale 1ns / 1ps
 `default_nettype none
 
@@ -87,7 +91,9 @@ module tb_step1b_pcs_tx;
   // ---- Checker 1 -------------------------------------------------------------
   logic [31:0] blocks_seen, blocks_checked, hdr_errors, mismatch_errors;
   logic [31:0] unmatched_blocks, stim_illegal, zero_rec_errors, zero_rec_blocks;
+  logic [31:0] error_blocks_checked, error_mismatch;
   logic        aligned, all_ok;
+  logic        expect_errors = 1'b0;
 
   pcs_tx_checker #(
     .SYNC_DATA     (2'b10),
@@ -96,6 +102,8 @@ module tb_step1b_pcs_tx;
   ) chk1 (
     .clk             (clk),
     .rst             (rst),
+    .enable          (1'b1),
+    .expect_errors   (expect_errors),
     .xgmii_txd       (xgmii_txd),
     .xgmii_txc       (xgmii_txc),
     .xgmii_tx_valid  (xgmii_tx_valid),
@@ -110,6 +118,8 @@ module tb_step1b_pcs_tx;
     .stim_illegal    (stim_illegal),
     .zero_rec_errors (zero_rec_errors),
     .zero_rec_blocks (zero_rec_blocks),
+    .error_blocks_checked(error_blocks_checked),
+    .error_mismatch  (error_mismatch),
     .aligned         (aligned),
     .all_ok          (all_ok)
   );
@@ -142,7 +152,7 @@ module tb_step1b_pcs_tx;
 
   int unsigned bt_snap[NUM_BT];
   int unsigned s_checked, s_mismatch, s_hdr, s_illegal, s_unmatched;
-  int unsigned s_zrec, s_zblk, s_bad;
+  int unsigned s_zrec, s_zblk, s_bad, s_errchk, s_errmis;
 
   function automatic int bt_index(input logic [7:0] bt);
     for (int i = 0; i < NUM_BT; i++)
@@ -170,6 +180,7 @@ module tb_step1b_pcs_tx;
     rst <= 1'b0;
     repeat (8) @(posedge clk);
     gen1.init();
+    expect_errors = 1'b0;
     gen1.tx_word_trace = $test$plusargs("XGMII_TX_TRACE");
 
     // snapshot de contadores acumulativos
@@ -181,6 +192,8 @@ module tb_step1b_pcs_tx;
     s_zrec      = zero_rec_errors;
     s_zblk      = zero_rec_blocks;
     s_bad       = tx_bad_blocks;
+    s_errchk    = error_blocks_checked;
+    s_errmis    = error_mismatch;
     for (int i = 0; i < NUM_BT; i++) bt_snap[i] = chk1.bt_count[BT_LIST[i]];
 
     gen1.push_idles(8);
@@ -219,6 +232,44 @@ module tb_step1b_pcs_tx;
 
   task automatic send_prbs(input int nbytes, input int start_lane);
     gen1.push_prbs_frame(nbytes, start_lane, 1'b1);
+  endtask
+
+  // Similar a end_case, pero para casos con palabras XGMII ilegales:
+  //   - stim_illegal debe quedar en 0 (las palabras ilegales se compararon);
+  //   - error_blocks_checked debe crecer (se comparo al menos un error);
+  //   - tx_bad_block debe haberse activado al menos una vez.
+  task automatic end_error_case(input string name);
+    int unsigned dc, dm, dh, di, du, dz, db, dzblk, de, dem;
+
+    gen1.wait_done();
+    gen1.push_idles(32);
+    gen1.wait_done();
+    repeat (10) @(posedge clk);
+
+    dc    = blocks_checked        - s_checked;
+    dm    = mismatch_errors       - s_mismatch;
+    dh    = hdr_errors            - s_hdr;
+    di    = stim_illegal          - s_illegal;
+    du    = unmatched_blocks      - s_unmatched;
+    dz    = zero_rec_errors       - s_zrec;
+    dzblk = zero_rec_blocks       - s_zblk;
+    db    = tx_bad_blocks         - s_bad;
+    de    = error_blocks_checked  - s_errchk;
+    dem   = error_mismatch        - s_errmis;
+
+    $display("[TB1B] %s: aligned=%0b checked(+%0d) errchk(+%0d/%0d) mismatch(+%0d) hdr(+%0d) illegal(+%0d) sin_par(+%0d) badblk(+%0d)",
+             name, aligned, dc, de, dem, dm, dh, di, du, db);
+
+    if (aligned !== 1'b1)  fail({name, ": no quedo alineado"});
+    if (dc == 0)           fail({name, ": no se comparo ningun bloque legal"});
+    if (de == 0)           fail({name, ": no se comparo ningun bloque de error"});
+    if (dem != 0)          fail({name, ": error_mismatch != 0"});
+    if (dm != 0)           fail({name, ": mismatch_errors != 0"});
+    if (dh != 0)           fail({name, ": hdr_errors != 0"});
+    if (di != 0)           fail({name, ": stim_illegal != 0 (deberia haberse comparado)"});
+    if (du != 0)           fail({name, ": unmatched_blocks != 0"});
+    if (dz != 0)           fail({name, ": recurrencia del scrambler != 0"});
+    if (db == 0)           fail({name, ": tx_bad_block no se activo con estimulo ilegal"});
   endtask
 
   // ---- casos -----------------------------------------------------------------
@@ -322,6 +373,120 @@ module tb_step1b_pcs_tx;
     end_case("random");
   endtask
 
+  // --------------------- casos negativos de TX -------------------------------
+  // El PCS TX de Taxi es sin estado: codifica palabra por palabra. Por eso
+  // estos casos inyectan XGMII ilegal y verifican la reaccion inmediata:
+  //   * EBLOCK_T (BT 0x1E + todas las C codes en /E/) cuando no hay formato;
+  //   * bloque de control con /E/ inline cuando la palabra es todo-control;
+  //   * tx_bad_block = 1 y recuperacion con una trama legal posterior.
+  // ---------------------
+
+  // TC1: reset asincrono a mitad de payload + recuperacion.
+  task automatic case_async_reset();
+    begin_case("async_reset_pre");
+    send_prbs(64, 0);
+    repeat (12) @(posedge clk);       // corta la trama a mitad del payload
+    // begin_case pulsa rst (DUT + checker + agente) y toma un snapshot nuevo.
+    begin_case("async_reset_recovery");
+    send_prbs(64, 0);
+    end_case("async_reset");
+  endtask
+
+  // TC5: /S/ en lanes ilegales (1,2,3,5,6,7). Lane 4 es legal y ya se prueba
+  // en start_lane4.
+  task automatic case_illegal_start();
+    begin_case("illegal_start");
+    send_prbs(16, 0);                 // warm-up legal para alinear Checker 1
+    gen1.push_idles(4);
+    gen1.wait_done();
+    repeat (10) @(posedge clk);
+
+    expect_errors = 1'b1;
+    for (int lane = 1; lane < 8; lane++) begin
+      if (lane == 4) continue;       // lane 4 es un start legal
+      gen1.push_start_at(lane);
+      gen1.push_idles(4);
+    end
+    gen1.wait_done();
+    repeat (20) @(posedge clk);
+
+    // Se deja expect_errors=1 durante la recuperacion: las palabras legales
+    // se comparan igual y, si quedara algun bloque de error en vuelo, tambien
+    // se compara en vez de contarse como estimulo ilegal.
+    send_prbs(32, 0);                 // recuperacion
+    end_error_case("illegal_start");
+  endtask
+
+  // TC7 + TC8: ordered set /Q/ legal en lanes 0 y 4, y /Q/ ilegal en el resto.
+  task automatic case_ordered_set();
+    begin_case("ordered_set");
+    // --------------------- /Q/ legal ---------------------------------------
+    gen1.push_ordered_set(1'b0);      // BT 0x4B
+    gen1.push_idles(2);
+    gen1.push_ordered_set(1'b1);      // BT 0x55
+    gen1.push_idles(2);
+    gen1.push_ordered_set_lane4();    // BT 0x2D
+    gen1.push_idles(4);
+    gen1.wait_done();
+    repeat (10) @(posedge clk);
+
+    // --------------------- /Q/ ilegal -------------------------------------
+    expect_errors = 1'b1;
+    for (int lane = 1; lane < 8; lane++) begin
+      if (lane == 4) continue;       // lane 4 es legal
+      gen1.push_ordered_set_at(lane);
+      gen1.push_idles(4);
+    end
+    gen1.wait_done();
+    repeat (20) @(posedge clk);
+
+    send_prbs(32, 0);
+    end_error_case("ordered_set");
+  endtask
+
+  // TC9: /E/ dentro de trama (debe dar EBLOCK_T) y /E/ entre idles (se
+  // propaga como control valido, sin tx_bad_block).
+  task automatic case_error_char();
+    begin_case("error_char");
+    send_prbs(16, 0);
+    gen1.push_idles(4);
+    gen1.wait_done();
+    repeat (10) @(posedge clk);
+
+    expect_errors = 1'b1;
+    gen1.push_short_frame_with_control(4, CTRL_ERROR);
+    gen1.push_idles(8);
+    gen1.wait_done();
+    repeat (20) @(posedge clk);
+
+    gen1.push_idle_with_control(3, CTRL_ERROR);  // /E/ entre idles
+    gen1.push_idles(4);
+    send_prbs(32, 0);
+    end_error_case("error_char");
+  endtask
+
+  // TC10: codigo de control no definido, en una palabra todo-control y
+  // mezclado con datos. En el primer caso el DUT reemplaza solo esa lane por
+  // /E/; en el segundo no hay formato y emite EBLOCK_T.
+  task automatic case_reserved_control();
+    begin_case("reserved_control");
+    send_prbs(16, 0);
+    gen1.push_idles(4);
+    gen1.wait_done();
+    repeat (10) @(posedge clk);
+
+    expect_errors = 1'b1;
+    gen1.push_idle_with_control(2, 8'h55);          // 0x55 no es C code
+    gen1.push_idles(4);
+    gen1.push_short_frame_with_control(4, 8'h55);   // mezclado con datos
+    gen1.push_idles(8);
+    gen1.wait_done();
+    repeat (20) @(posedge clk);
+
+    send_prbs(32, 0);
+    end_error_case("reserved_control");
+  endtask
+
   // ---- main ------------------------------------------------------------------
   initial begin
     pa_ok = $value$plusargs("CASE=%s", case_name);
@@ -339,6 +504,11 @@ module tb_step1b_pcs_tx;
     if (case_name == "all" || case_name == "back_to_back")case_back_to_back();
     if (case_name == "all" || case_name == "zeros")       case_zeros();
     if (case_name == "all" || case_name == "random")      case_random();
+    if (case_name == "all" || case_name == "async_reset") case_async_reset();
+    if (case_name == "all" || case_name == "illegal_start") case_illegal_start();
+    if (case_name == "all" || case_name == "ordered_set") case_ordered_set();
+    if (case_name == "all" || case_name == "error_char")  case_error_char();
+    if (case_name == "all" || case_name == "reserved_control") case_reserved_control();
 
     $display("[TB1B] errores=%0d", errors);
     $display("[TB1B] RESULTADO: %s", (errors == 0) ? "PASS" : "FAIL");
