@@ -1,11 +1,10 @@
-// =============================================================================
-// pcs_block_gen.sv
-//
+// --------------------- pcs_block_gen.sv ---------------------
 // GENERADOR 2: fuente de bloques 66b independiente del DUT TX.
 // Interfaz Taxi: blk_data / blk_hdr / blk_valid.
 //
 // Usa pcs_ref_pkg (encoder 64b/66b + scrambler de referencia).
-// =============================================================================
+// Cuando la cola esta vacia emite un bloque de IDLE de control.
+// ---------------------
 `timescale 1ns / 1ps
 `default_nettype none
 
@@ -52,7 +51,7 @@ module pcs_block_gen
     gen_blk_t    b;
 
     if (rst) begin
-      scr_st        <= {58{1'b1}};
+      scr_st        <= {58{1'b1}};  // mismo estado inicial que el RTL de Taxi
       blk_data      <= '0;
       blk_hdr       <= '0;
       blocks_sent_q <= '0;
@@ -60,15 +59,20 @@ module pcs_block_gen
       st = scr_st;
 
       if (blk_q.size() > 0) begin
+        // --------------------- bloque pedido por el test ---------------------
+        // raw=1 saltea el scrambler (solo para inyectar errores).
         b = blk_q.pop_front();
         blk_hdr  <= b.hdr;
         blk_data <= (b.raw || SCRAMBLER_DISABLE) ? b.data : scramble(b.data, st);
       end else begin
+        // --------------------- cola vacia: idle automatico ---------------------
+        // Asi el PMA y el RX siempre tienen un flujo continuo de bloques.
         blk_hdr  <= SYNC_CTRL;
-        blk_data <= SCRAMBLER_DISABLE ? IDLE_BLOCK_PAYLOAD : scramble(IDLE_BLOCK_PAYLOAD, st);
+        blk_data <= SCRAMBLER_DISABLE ? IDLE_BLOCK_PAYLOAD
+                                      : scramble(IDLE_BLOCK_PAYLOAD, st);
       end
 
-      scr_st        <= st;
+      scr_st        <= st;             // el estado avanza un bloque por ciclo
       blocks_sent_q <= blocks_sent_q + 1'b1;
     end
   end

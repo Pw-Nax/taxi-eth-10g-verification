@@ -1,8 +1,6 @@
-// =============================================================================
-// lfsr_prbs_check.sv
-//
+// --------------------- lfsr_prbs_check.sv ---------------------
 // Checker de PRBS31 para payload XGMII (infraestructura del TB, NO es RTL).
-// Lo instancia agents_reference/xgmii_rx_agent.sv.
+// Lo instancia agents/xgmii/xgmii_rx_agent.sv.
 //
 // Funcionamiento:
 //   * byte_valid[lane] marca las lanes que son payload (ctrl = 0).
@@ -12,7 +10,7 @@
 //     (G(x) = x^31 + x^28 + 1, LSB = primer bit transmitido).
 //   * locked = 1 tras LOCK_MATCH_BYTES bytes consecutivos correctos; se pierde
 //     con un mismatch o un restart.
-// =============================================================================
+// ---------------------
 `timescale 1ns / 1ps
 `default_nettype none
 

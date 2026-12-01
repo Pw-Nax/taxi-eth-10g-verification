@@ -28,11 +28,13 @@ module xgmii_rx_agent
   input wire logic clear_errors
 );
 
+  // --------------------- estados de la FSM ---------------------
+  // La FSM avanza lane por lane dentro de cada palabra XGMII de 8 lanes.
   typedef enum logic [1:0] {
-    OUTSIDE_FRAME,
-    EXPECT_DATA,
-    IN_FRAME,
-    AFTER_TERMINATE
+    OUTSIDE_FRAME,    // esperando /S/; solo se aceptan idles u ordered sets
+    EXPECT_DATA,      // se vio /S/; exige al menos un byte de datos antes de /T/
+    IN_FRAME,         // dentro de la trama; acepta datos o /T/
+    AFTER_TERMINATE   // se vio /T/; exige idles hasta el fin de la palabra
   } lane_state_t;
 
   typedef struct packed {
@@ -63,6 +65,11 @@ module xgmii_rx_agent
 
   // Variables que definen mascaras para el trackeo en si de lo
   // recibido
+  // --------------------- máscaras de trabajo ---------------------
+  // payload_byte_mask : lanes que son datos y deben compararse contra PRBS.
+  // prbs_restart_mask : lanes donde el LFSR debe reiniciarse (nuevo /S/ o error).
+  // accepted_start_mask: lanes con un /S/ aceptado (inicio de trama válido).
+  // frame_error_mask  : lanes que invalidan la trama actual.
   logic [CTRL_W-1:0] payload_byte_mask;
   logic [CTRL_W-1:0] prbs_restart_mask;
   logic [CTRL_W-1:0] accepted_start_mask;
@@ -155,7 +162,9 @@ module xgmii_rx_agent
       case (lane_state)
         OUTSIDE_FRAME: begin
           if (symbols[lane].is_start) begin
-            // Comprobar la posicion y los Idles anteriores al start
+            // --------------------- /S/ válido ---------------------
+            // Regla Clause 46: /S/ solo en lane 0, o en lane 4 si las 4
+            // lanes anteriores son idles. Cualquier otra posición es error.
             if (lane == 0 || (lane == 4 &&
                 xgmii_rxc[3:0] === 4'hf && xgmii_rxd[31:0] === {4{CTRL_IDLE}})) begin
               next_state.frame_count = next_state.frame_count + 1'b1;
@@ -175,8 +184,9 @@ module xgmii_rx_agent
 
         EXPECT_DATA, IN_FRAME: begin
           if (symbols[lane].is_data) begin
+            // --------------------- byte de payload ---------------------
             next_state.payload_byte_count = next_state.payload_byte_count + 1'b1;
-            payload_byte_mask[lane] = 1'b1;
+            payload_byte_mask[lane] = 1'b1;  // habilita el chequeo PRBS
             lane_state     = IN_FRAME;
           end else if (symbols[lane].is_terminate) begin
             // /T/ sin ningun dato posterior a /S/, no es valido
@@ -194,7 +204,8 @@ module xgmii_rx_agent
         end
 
         AFTER_TERMINATE: begin
-          // Esperamos que hayan idles despues del terminate
+          // Después de /T/ solo se aceptan idles; cualquier otra cosa invalida
+          // la trama que se acaba de cerrar.
           if (!symbols[lane].is_idle) begin
             lane_error = 1'b1;
             invalidates_frame = 1'b1;
