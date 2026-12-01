@@ -8,6 +8,11 @@
 // Plusargs:
 //   +FULL_SWEEP   barre los 66 offsets (0..65); si no, 13 representativos
 //   +LOOPBACK     fuente = DUT TX en vez de pcs_block_gen
+//
+// Ademas de la trama de 100 bytes por skew, en skew=0 se envia una trama
+// larga de 300 bytes para cubrir la perdida de block lock por headers
+// invalidos (16 consecutivos). Sin esta trama, un SYNC_DATA mal definido en
+// frame_sync (mutante M06) pasaria desapercibido.
 // =============================================================================
 `timescale 1ns / 1ps
 `default_nettype none
@@ -245,7 +250,30 @@ module tb_step2_rx;
     end
   endtask
 
-  // ---- main -----------------------------------------------------------------
+  // Trama larga: ademas de los checks de check_frame(), exige que el block
+  // lock no se haya perdido. Una trama de 300 bytes tiene ~37 bloques de
+  // datos; con SYNC_DATA mal definido se acumulan >=16 headers invalidos y
+  // frame_sync pierde lock. Con el RTL correcto el lock debe seguir en 1.
+  task automatic check_long_frame(input int nbytes);
+    int loss0;
+
+    loss0 = blk_lock_losses;
+    check_frame(nbytes);
+
+    if ((blk_lock_losses - loss0) != 0) begin
+      $display("[ERROR] [%m] trama larga (%0d bytes): lock perdido %0d vez/veces",
+               nbytes, blk_lock_losses - loss0);
+      errors++;
+    end
+    if (rx_block_lock !== 1'b1) begin
+      $display("[ERROR] [%m] trama larga (%0d bytes): rx_block_lock=%b al terminar",
+               nbytes, rx_block_lock);
+      errors++;
+    end
+    $display("[TB2] trama larga: bytes=%0d lock=%0b perdidas=%0d",
+             nbytes, rx_block_lock, blk_lock_losses - loss0);
+  endtask
+
   initial begin
     skews = '{0, 1, 2, 3, 7, 13, 16, 31, 32, 33, 63, 64, 65};
 
@@ -306,6 +334,11 @@ module tb_step2_rx;
         end
 
         check_frame(100);
+
+        // Cobertura de trama larga solo en el primer skew para no duplicar
+        // runtime en el barrido.
+        if (skew == 0)
+          check_long_frame(300);
       end
     end
 

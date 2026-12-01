@@ -1,23 +1,27 @@
-// =============================================================================
-// tb_step2_negative.sv — Paso 2: tests negativos del PCS RX
-//
-// Con SCRAMBLER_DISABLE=1 para poder inyectar bloques 66b "en claro".
-// La fuente es pcs_block_gen (independiente), skew=0.
+// --------------------- tb_step2_negative.sv ---------------------
+// Casos negativos del PCS RX con SCRAMBLER_DISABLE=1 para inyectar bloques
+// 66b "en claro". La fuente es pcs_block_gen (independiente), skew=0.
 //
 // Casos:
 //   1. block type reservado (0x00)      -> rx_bad_block + /E/ full
 //   2. codigo de control ilegal (7'h7F) -> rx_bad_block + /E/ parcial
 //   3. sync headers invalidos (00/11)   -> rx_bad_block + perdida de lock + /E/ full
 //   4. /T/ sin /S/                      -> rx_sequence_error
-//   5. recovery: trama legal posterior
+//   5. un solo sync header invalido     -> rx_bad_block, lock se mantiene
+//   6. ordered set con O code invalido  -> /E/ parcial, lock se mantiene
+//   7. /S/ dentro de una trama          -> rx_sequence_error
+//   8. recovery: trama legal posterior
 //
 // Nota: la deteccion de estos errores es del PCS (Clause 49). XGMII solo
 // muestra el sintoma (/E/ o delimitador invalido).
-// =============================================================================
+// ---------------------
 `timescale 1ns / 1ps
 `default_nettype none
 
 module tb_step2_negative;
+  import pcs_ref_pkg::*;
+
+  localparam logic [1:0] SYNC_CTRL = 2'b01;  // header de control en [1:0]
 
   localparam int  CLK_HALF_NS      = 5;
   parameter  time WATCHDOG_TIMEOUT = 10ms;
@@ -255,7 +259,63 @@ module tb_step2_negative;
     inject_raw({2'b01, {56'h0, 8'h87}});
     check_case("terminate_without_start", 1'b0, 1'b1, 1'b0, 1'b0, 1'b0, 1'b1);
 
-    // 5) recovery: reset del RX, esperar lock y enviar una trama legal
+    // 5) TC15: un solo sync header invalido. El bloque se marca con /E/
+    //    (full), pero 1 invalido no alcanza para perder block lock.
+    begin_case();
+    env.gen.push_bad_hdr(2'b00, 1);
+    env.gen.wait_done();
+    wait_cycles(50);
+    check_case("single_invalid_sync", 1'b1, 1'b0, 1'b1, 1'b0, 1'b0, 1'b1);
+
+    // 6) TC18: ordered set con O code invalido (0x1). El decodificador pone
+    //    /E/ en la lane del ordered set, mantiene el lock y sigue.
+    begin_case();
+    begin
+      xgmii_w_t w;
+      pcs_blk_t eb;
+      logic [65:0] blk;
+
+      w       = '0;
+      w.c     = 8'hF1;             // /Q/ en lane 0, idles en 4..7, datos 1..3
+      w.d[7:0]   = X_SEQ;
+      w.d[15:8]  = 8'hA5;
+      w.d[23:16] = 8'h5A;
+      w.d[31:24] = 8'h3C;
+      for (int ln = 4; ln < 8; ln++)
+        w.d[8*ln +: 8] = X_IDLE;
+      eb  = encode_word(w, 1'b0);
+      blk = {SYNC_CTRL, eb.payload};
+      blk[35:32] = 4'h1;           // O code 0x1: no definido
+      env.gen.push_raw(blk);
+    end
+    env.gen.wait_done();
+    wait_cycles(50);
+    check_case("invalid_o_code", 1'b1, 1'b0, 1'b0, 1'b1, 1'b0, 1'b1);
+
+    // 7) TC12: /S/ dentro de una trama. El segundo start (con la trama
+    //    todavia abierta) debe reportarse como rx_sequence_error.
+    begin_case();
+    begin
+      xgmii_w_t w;
+      pcs_blk_t eb;
+      logic [65:0] blk;
+
+      w      = '0;
+      w.c    = 8'h01;              // start en lane 0 + 7 datos
+      w.d[7:0] = X_START;
+      for (int ln = 1; ln < 8; ln++)
+        w.d[8*ln +: 8] = 8'hA5;
+      eb  = encode_word(w, 1'b0);
+      blk = {SYNC_CTRL, eb.payload};
+
+      env.gen.push_raw(blk);       // primer /S/
+      env.gen.push_raw(blk);       // segundo /S/ antes de /T/
+    end
+    env.gen.wait_done();
+    wait_cycles(50);
+    check_case("start_inside_frame", 1'b0, 1'b1, 1'b0, 1'b0, 1'b0, 1'b1);
+
+    // 8) recovery: reset del RX, esperar lock y enviar una trama legal
     begin_case();
 
     fc0 = frame_count;
