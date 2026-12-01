@@ -6,8 +6,16 @@
 #   ./sim/run.sh step0_smoke                # un test
 #   ./sim/run.sh all                        # todos los tests
 #   ./sim/run.sh step1b +NCYCLES=5000       # plusargs para el test
+#   ./sim/run.sh step1b +CASE=illegal_start # un caso del banco TX
+#   ./sim/run.sh full +CASE=long_frame      # un caso del banco unico
+#   ./sim/run.sh link +LIST                 # catalogo de los 20 casos PCS
+#   ./sim/run.sh link +CASE=TC05            # un caso del test plan
+#   ./sim/run.sh link +CASE=tx_start_illegal_lane
+#   ./sim/run.sh link                       # los 20 casos PCS
+#   ./sim/run.sh link +FULL_SWEEP           # TC20 barre los 66 skews
 #   ./sim/run.sh --wave step1b              # guarda waveform (wdb)
 #   ./sim/run.sh --gui step1b               # abre xsim -gui
+#   ./sim/run.sh mutants [-- --list|--only M01,M02]  # mutation testing
 #
 # Verifica el pin del submódulo Taxi al inicio y al final.
 # Exit != 0 si algún test falla.
@@ -45,8 +53,11 @@ test_id() {
 # id -> "top|topfile (relativo a ROOT)"
 resolve_test() {
     case "$1" in
-        step1a) echo "tb_step1a_agent|tb/tests/xgmii/tb_step1a_agent.sv" ;;
-        step1b) echo "tb_step1b_pcs_tx|tb/tests/pcs/tb_step1b_pcs_tx.sv" ;;
+        step1a)   echo "tb_step1a_agent|tb/tests/xgmii/tb_step1a_agent.sv" ;;
+        step1b)   echo "tb_step1b_pcs_tx|tb/tests/pcs/tb_step1b_pcs_tx.sv" ;;
+        full)     echo "tb_eth10g_full|tb/tests/pcs/tb_eth10g_full.sv" ;;
+        link)     echo "tb_link|tb/tests/pcs/tb_link.sv" ;;
+        testplan) echo "tb_link|tb/tests/pcs/tb_link.sv" ;;
         *)
             local f
             f="$(find "$ROOT/tb/tests" -type f -name "tb_$1.sv" | head -1)"
@@ -74,8 +85,18 @@ WAVE=0
 GUI=0
 TESTS=()
 PLUS=()
+MUT_ARGS=()
+MUT_SEP=0
 
 for arg in "$@"; do
+    if [ "$arg" = "--" ]; then
+        MUT_SEP=1
+        continue
+    fi
+    if [ "$MUT_SEP" -eq 1 ]; then
+        MUT_ARGS+=("$arg")
+        continue
+    fi
     case "$arg" in
         -h|--help) usage; exit 0 ;;
         --wave)    WAVE=1 ;;
@@ -98,13 +119,19 @@ if [ "${TESTS[0]}" = "__list__" ]; then
     list_tests | sed 's/^/  /'
     echo "  all"
     echo
-    echo "Aliases: step1a -> tb_step1a_agent, step1b -> tb_step1b_pcs_tx"
+    echo "Aliases: step1a -> tb_step1a_agent, step1b -> tb_step1b_pcs_tx, full -> tb_eth10g_full, link/testplan -> tb_link"
+    echo
+    echo "Casos del test plan PCS: ./sim/run.sh link +LIST"
     exit 0
 fi
 
 if [ "${TESTS[0]}" = "__mutants__" ]; then
-    echo "ERROR: 'mutants' no fue migrado todavía al RTL Taxi." >&2
-    exit 2
+    if [ ${#MUT_ARGS[@]} -gt 0 ]; then
+        python3 "$ROOT/sim/mutants/run_mutants.py" "${MUT_ARGS[@]}"
+    else
+        python3 "$ROOT/sim/mutants/run_mutants.py"
+    fi
+    exit $?
 fi
 
 if [ "${TESTS[0]}" = "__all__" ]; then
